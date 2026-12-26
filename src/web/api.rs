@@ -105,7 +105,7 @@ async fn init_post_real(st: &AppState, b: InitBody) -> Result<impl IntoResponse,
     if b.admin.username.len() < 3 || b.admin.password.len() < 8 {
         return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::USER_PASSWORD_WEAK));
     }
-    let id = Some(policy::engine::next_user_id(&st.store, &crate::policy::PolicyFile::default()).await.unwrap_or_else(|_| gen_id_random_alnum(12));
+    let id = Some(policy::engine::next_user_id(&st.store, &crate::policy::PolicyFile::default()).await.unwrap_or_else(|_| gen_id_random_alnum(12)));
     let hash = hash_password(&b.admin.password).map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
     match st.store.create_admin(&NewUser{id,username:b.admin.username.clone(),nickname:None,password_hash:hash,email:b.admin.email.clone()}).await {
         Ok(_) => {

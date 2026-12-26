@@ -43,17 +43,19 @@ export default function App() {
       <nav class="border-b border-slate-200 bg-white">
         <div class="mx-auto flex max-w-4xl items-center gap-4 px-4 py-3 text-sm">
           <A href="/" class="font-semibold">qxoidc</A>
-          <Show when={me()} keyed fallback={() => <>
-            <A href="/login" class="text-slate-600">登录</A>
-            <A href="/register" class="text-slate-600">注册</A>
-          </>}>
-            {(u) => <>
+          <Show when={me()} fallback={
+            <>
+              <A href="/login" class="text-slate-600">登录</A>
+              <A href="/register" class="text-slate-600">注册</A>
+            </>
+          }>
+            <>
               <A href="/me" class="text-slate-600">我的</A>
-              <Show when={u.is_admin} fallback={null}>
+              <Show when={me()!.is_admin} fallback={null}>
                 <A href="/admin" class="text-slate-600">管理面板</A>
               </Show>
               <button class="ml-auto text-slate-500" onClick={() => void logout()}>注销</button>
-            </>}
+            </>
           </Show>
         </div>
       </nav>

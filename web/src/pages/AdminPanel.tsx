@@ -98,7 +98,8 @@ export default function AdminPanel() {
 
       <Card title="策略（运行时真源在 DB）">
         <Show when={pol()} fallback={<p class="text-sm text-slate-500">加载中…</p>}>
-          {() => {
+          <>
+            {(() => {
             const p = pol()!.policy;
             return (
               <div class="space-y-3 text-sm">
@@ -116,7 +117,8 @@ export default function AdminPanel() {
                 <Button onClick={() => void savePolicy()}>保存策略</Button>
               </div>
             );
-          }}
+          })()}
+          </>
         </Show>
       </Card>
     </div>

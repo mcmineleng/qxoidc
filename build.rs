@@ -27,7 +27,7 @@ struct BuildCfg {
     default: Option<DefaultCfg>,
 }
 
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Default, Clone)]
 struct StaticCfg {
     web: Option<bool>,
     zip: Option<bool>,
@@ -38,7 +38,7 @@ struct StaticCfg {
 }
 
 /// [node]：node / npm / auto_instdeps，全不写 = 全默认
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Default, Clone)]
 struct NodeCfg {
     node: Option<String>,
     npm: Option<String>,
@@ -46,7 +46,7 @@ struct NodeCfg {
 }
 
 /// [build-info]：build-info = false 可整体关掉；否则逐字段开关
-#[derive(serde::Deserialize, Default)]
+#[derive(serde::Deserialize, Default, Clone)]
 struct BuildInfoCfg {
     build_info: Option<bool>,
     rustc_version: Option<bool>,
@@ -293,7 +293,7 @@ fn handle_frontend(base: &Path, s: Option<&StaticCfg>, n: Option<&NodeCfg>) {
     let do_zip = s.zip.unwrap_or(false);
     let build_dir = s.build_dir.clone().unwrap_or_else(|| "web".into());
     let dist_dir = s.dist_dir.clone().unwrap_or_else(|| "dist".into());
-    let cmd = s.build_cmd.clone().unwrap_or_else(|| "npm run build".into());
+    let cmd = s.build_cmd.clone().unwrap_or_else(|| "{{NPM}} run build".into());
     let web_dir = base.join(&build_dir);
     let dist = web_dir.join(&dist_dir);
 
@@ -420,9 +420,5 @@ fn main() {
     println!(
         "cargo:rustc-env=QXOIDC_DEFAULT_STORAGE_DIR={}",
         d.storage_dir.unwrap_or_else(|| "data/storage".into())
-    );
-    println!(
-        "cargo:rustc-env=QXOIDC_DEFAULT_STORAGE_DIR={}",
-        // 不再有 config_dir：config.toml 固定位于 storage_dir/config.toml
     );
 }

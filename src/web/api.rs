@@ -5,14 +5,14 @@ use axum::{Router, routing::{get, post, put, patch, delete}, extract::{State, Pa
 use serde::Deserialize;
 use tokio::sync::RwLock;
 
-use crate::storage::{NewUser, UserUpdate, OAuthClient, Pool};
+use crate::storage::{NewUser, UserUpdate, OAuthClient, Pool, Store};
 use crate::error::AppError;
 use crate::crypto::{hash_password, verify_password, sign_session_token, gen_id_random_alnum};
 use crate::policy;
 use super::session::{Auth, Admin, session_cookie_header, COOKIE};
 use super::AppState;
 
-pub fn router(st: AppState) -> Router {
+pub fn router(st: AppState) -> Router<()> {
     Router::new()
         .route("/init/status", get(init_status))
         .route("/init", post(init_post))
@@ -50,7 +50,9 @@ pub(crate) async fn init_post(State(st): State<AppState>, Json(b): Json<InitBody
     if st.store.count_admins().await.unwrap_or(0) == 0 {
         return init_post_real(&st, b).await;
     }
-    init_post_static(&st.init_token, b).await
+    // Config 结构体不带 cfg_path 字段；配置落盘位置固定为 config_dir_path()/config.toml
+    let cfg_path = crate::config::config_dir_path().join(crate::config::CONFIG_FILE);
+    init_post_static(&st.init_token, Some(cfg_path.as_path()), b).await
 }
 pub(crate) async fn init_post_static(
     it: &Option<Arc<RwLock<String>>>, cfg_path: Option<&std::path::Path>,
@@ -107,7 +109,7 @@ async fn init_post_real(st: &AppState, b: InitBody) -> Result<impl IntoResponse,
     }
     let id = Some(policy::engine::next_user_id(&st.store, &crate::policy::PolicyFile::default()).await.unwrap_or_else(|_| gen_id_random_alnum(12)));
     let hash = hash_password(&b.admin.password).map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
-    match st.store.create_admin(&NewUser{id,username:b.admin.username.clone(),nickname:None,password_hash:hash,email:b.admin.email.clone()}).await {
+    match st.store.create_admin(&NewUser{id: id.clone(),username:b.admin.username.clone(),nickname:None,password_hash:hash,email:b.admin.email.clone()}).await {
         Ok(_) => {
             if let Some(t) = &st.init_token { t.write().await.clear(); }
             Ok((StatusCode::CREATED, Json(serde_json::json!({"ok":true}))))
@@ -134,19 +136,19 @@ async fn authorize_confirm(Auth(c): Auth, State(st): State<AppState>, Json(b): J
 // ---------- sessions ----------
 #[derive(Deserialize)] struct LoginBody { username: String, password: String }
 async fn login(State(st): State<AppState>, Json(b): Json<LoginBody>) -> Result<impl IntoResponse, AppError> {
-    crate::hooks::trigger(crate::hooks::HookPoint::PreLogin, st.cfg.hooks.dir.as_deref(), &[&b.username]).await.ok();
+    crate::hooks::trigger(st.cfg.hooks.dir.as_deref(), crate::hooks::HookPoint::PreLogin, vec![b.username.clone()]).ok();
     let u = st.store.get_user_by_name(&b.username).await.ok().flatten()
         .ok_or_else(|| AppError::code_only(StatusCode::UNAUTHORIZED, crate::error::codes::AUTH_SESSION_INVALID_CREDENTIALS))?;
-    if !verify_password(&b.password, &u.password_hash).unwrap_or(false) {
+    if !verify_password(&b.password, &u.password_hash) {
         return Err(AppError::code_only(StatusCode::UNAUTHORIZED, crate::error::codes::AUTH_SESSION_INVALID_CREDENTIALS));
     }
     let tok = sign_session_token(&u.id,&u.username,u.is_admin).map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
-    crate::hooks::trigger(crate::hooks::HookPoint::PostLogin, st.cfg.hooks.dir.as_deref(), &[&u.id]).await.ok();
+    crate::hooks::trigger(st.cfg.hooks.dir.as_deref(), crate::hooks::HookPoint::PostLogin, vec![u.id.clone()]).ok();
     Ok((StatusCode::OK, [(header::SET_COOKIE, session_cookie_header(COOKIE,&tok,3600))], Json(serde_json::json!({"token":tok,"is_admin":u.is_admin}))))
 }
 
 async fn logout(State(st): State<AppState>, a: Option<Auth>) -> impl IntoResponse {
-    if let Some(Auth(c)) = a { crate::hooks::trigger(crate::hooks::HookPoint::PostLogin, st.cfg.hooks.dir.as_deref(), &[&c.sub]).await.ok(); }
+    if let Some(Auth(c)) = a { crate::hooks::trigger(st.cfg.hooks.dir.as_deref(), crate::hooks::HookPoint::PostLogin, vec![c.sub.clone()]).ok(); }
     (StatusCode::NO_CONTENT, [(header::SET_COOKIE, session_cookie_header(COOKIE,"",0))])
 }
 
@@ -166,7 +168,7 @@ fn public_user(u: &crate::storage::User) -> serde_json::Value {
 #[derive(Deserialize)] struct RegBody { username: String, password: String, nickname: Option<String>, email: Option<String> }
 async fn create_user(State(st): State<AppState>, a: Option<Auth>, Json(b): Json<RegBody>) -> Result<impl IntoResponse, AppError> {
     let (is_admin, self_reg) = match a { Some(Auth(ref c)) => (c.is_admin, false), None => (false, true) };
-    if self_reg { crate::hooks::trigger(crate::hooks::HookPoint::PreRegister, st.cfg.hooks.dir.as_deref(), &[&b.username]).await.ok(); }
+    if self_reg { crate::hooks::trigger(st.cfg.hooks.dir.as_deref(), crate::hooks::HookPoint::PreRegister, vec![b.username.clone()]).ok(); }
     else if !is_admin { return Err(AppError::code_only(StatusCode::UNAUTHORIZED, crate::error::codes::AUTH_UNAUTHENTICATED)); }
     if b.username.len() < 3 || b.password.len() < 8 { return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::USER_PASSWORD_WEAK)); }
     if st.store.get_user_by_name(&b.username).await.ok().flatten().is_some() { return Err(AppError::code_only(StatusCode::CONFLICT, crate::error::codes::USER_USERNAME_TAKEN)); }
@@ -175,7 +177,7 @@ async fn create_user(State(st): State<AppState>, a: Option<Auth>, Json(b): Json<
     let hash = hash_password(&b.password).map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
     let u = st.store.create_admin(&NewUser{id,username:b.username.clone(),nickname:b.nickname.clone(),password_hash:hash,email:b.email.clone()}).await
         .map_err(|e| AppError::with_data(StatusCode::CONFLICT, crate::error::codes::USER_USERNAME_TAKEN, serde_json::json!({"detail":e.to_string()})))?;
-    if self_reg { crate::hooks::trigger(crate::hooks::HookPoint::PostRegister, st.cfg.hooks.dir.as_deref(), &[&u.id]).await.ok(); }
+    if self_reg { crate::hooks::trigger(st.cfg.hooks.dir.as_deref(), crate::hooks::HookPoint::PostRegister, vec![u.id.clone()]).ok(); }
     Ok((StatusCode::CREATED, Json(public_user(&u))))
 }
 

@@ -60,7 +60,7 @@ pub fn router(store: crate::storage::Pool, cfg: Config, init_token: Option<Arc<R
     let dist = cfg.r#static.dist_dir.clone().unwrap_or_else(|| "web/dist".into());
     let avatar_limit = cfg.avatar.max_bytes as usize;
 
-    let api_router = api::router(st.clone());
+    let api_router: Router<()> = api::router(st.clone()).with_state(st.clone());
 
     let mut r = Router::new()
         .merge(crate::oidc::router(st.store.clone(), issuer, crate::config::storage_dir(&cfg.storage).to_string_lossy().into(), cfg.hooks.dir.clone()))
@@ -83,7 +83,7 @@ pub fn router(store: crate::storage::Pool, cfg: Config, init_token: Option<Arc<R
 #[cfg(not(feature = "embedded-web"))]
 fn static_spa(dist: String) -> tower_http::services::ServeDir {
     // ServeDir::fallback 打到 index.html：前端路由刷新可用
-    ServeDir::new(dist.clone()).fallback(ServeFile::new(format!("{}/index.html", dist)))
+    ServeDir::new(dist.clone()).fallback(axum::routing::get_service(ServeFile::new(format!("{}/index.html", dist))))
 }
 
 #[cfg(feature = "embedded-web")]

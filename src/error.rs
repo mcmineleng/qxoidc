@@ -59,7 +59,7 @@ impl AppError {
     pub fn new(status: StatusCode, code: &'static str) -> Self {
         Self { status, code: Code(code), data: None }
     }
-    pub fn with_data(mut self, d: serde_json::Value) -> Self {
+    pub fn with_payload(mut self, d: serde_json::Value) -> Self {
         self.data = Some(d);
         self
     }
@@ -103,6 +103,7 @@ pub type AppResult<T> = Result<T, AppError>;
 
 impl AppError {
     pub fn code_only(status: StatusCode, code: &'static str) -> Self { Self { status, code: Code(code), data: None } }
+    /// 带业务数据的错误构造（与 `with_payload` 区分：本函数新建，后者在已有 AppError 上附加）
     pub fn with_data(status: StatusCode, code: &'static str, data: serde_json::Value) -> Self {
         Self { status, code: Code(code), data: Some(data) }
     }

@@ -19,7 +19,7 @@ pub struct OidcState { pub store: Pool, pub issuer: String, pub key_dir: String,
 
 pub fn router(store: Pool, issuer: String, key_dir: String, hook_dir: Option<String>) -> Router {
     let st = OidcState { store, issuer, key_dir, hook_dir };
-    Router::new()
+    Router::<OidcState>::new()
         .route("/authorize", axum::routing::get(authorize))
         .route("/token", axum::routing::post(token))
         .route("/userinfo", axum::routing::get(userinfo))

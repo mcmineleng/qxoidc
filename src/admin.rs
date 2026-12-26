@@ -46,7 +46,7 @@ async fn put_acl(State(st): State<AppState>, a: Option<Admin>, Json(r): Json<Acl
     let mut map = std::collections::BTreeMap::new(); map.insert(ACL_KEY.to_string(), s);
     match st.store.policy_upsert_map(&map).await {
         Ok(()) => (StatusCode::NO_CONTENT).into_response(),
-        Err(e) => AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, "policy.apply.failed").with_data(serde_json::json!({"detail":e.to_string()})).into_response(),
+        Err(e) => AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, "policy.apply.failed").with_payload(serde_json::json!({"detail":e.to_string()})).into_response(),
     }
 }
 

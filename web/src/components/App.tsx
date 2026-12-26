@@ -49,9 +49,12 @@ export default function App() {
           </>}>
             {(u) => <>
               <A href="/me" class="text-slate-600">我的</A>
-              <Show when={u().is_admin}={() => <A href="/admin" class="text-slate-600">管理面板</A>} />
+              <Show when={u().is_admin} fallback={null}>
+                <A href="/admin" class="text-slate-600">管理面板</A>
+              </Show>
               <button class="ml-auto text-slate-500" onClick={() => void logout()}>注销</button>
             </>}
+          </Show>
         </div>
       </nav>
       <Routes>

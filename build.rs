@@ -140,6 +140,14 @@ fn expand_cmd(cmd: &str, node: &str, npm: &str) -> Result<Vec<String>, String> {
 /// 含路径分隔符的名字（如 `./pnpm`、`C:\\x\\pnpm.cmd`）直接按路径判定，
 /// 不做 PATH 搜索；裸名字逐个 PATH 条目拼路径试 `is_file`。
 /// Windows 上额外按 PATHEXT 补齐后缀。
+///
+/// 设计决定：找到后就地 execve，不做任何兜底重试。
+/// 特别是不做「Exec format error → `node <script>` 重试」：npm 装的 pnpm 12
+/// 在构建脚本被拦截时会留下纯文本占位 wrapper（无 shebang），execve 必然
+/// ENOEXEC；这是环境装错，应该由使用者修环境（换 PNPM_HOME 的原生 binary
+/// 或 `npm i -g pnpm --foreground-scripts`），而不是让构建脚本悄悄换一种
+/// 方式把它跑起来——那样会掩盖问题并让不同机器的行为不一致。
+/// spawn 失败时报错原文 + 上方打印的 PATH 已足够定位。
 fn which_ok(prog: &str) -> bool {
     if prog.contains('/') || prog.contains('\\') {
         return std::path::Path::new(prog).is_file();

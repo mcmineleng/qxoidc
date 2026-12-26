@@ -1,4 +1,6 @@
 use std::path::Path;
+use base64::Engine;
+use sha2::Digest;
 pub struct SigningKey { pub kid: String, pub pem: String }
 pub fn ensure_keys(dir: &str) -> std::io::Result<()> {
     let p = Path::new(dir).join("qxoidc_rsa.pem");

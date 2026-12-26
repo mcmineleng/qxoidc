@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-const CONFIG_FILE: &str = "config.toml";
+pub(crate) const CONFIG_FILE: &str = "config.toml";
 
 /// 唯一基准目录：QXOIDC_CONFIG_DIR > 编译期硬编码 QXOIDC_DEFAULT_STORAGE_DIR
 pub fn default_storage_dir() -> PathBuf {
@@ -181,7 +181,7 @@ pub fn hooks_dir() -> Option<String> {
 impl Config {
     pub fn load_ok() -> Option<Config> {
         let dir = config_dir_path();
-        match probe(&dir) { Ok(ConfigProbe::Present(c)) => Some(c), _ => None }
+        match probe() { Ok(ConfigProbe::Present(c)) => Some(c), _ => None }
     }
 }
 

@@ -121,6 +121,7 @@ pub trait Store: Send + Sync {
 }
 
 /// 统一连接池封装。
+#[derive(Clone)]
 pub enum Pool {
     Sqlite(sqlx::SqlitePool),
     MySql(sqlx::MySqlPool),

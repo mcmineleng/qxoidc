@@ -113,7 +113,7 @@ impl From<UserRow> for User {
     fn from(r: UserRow) -> Self {
         let tz = |n: chrono::NaiveDateTime| chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(n, chrono::Utc);
         User {
-            id: r.id, username: r.username, nickname: r.nickname, password_hash: r.password_hash,
+            id: Some(r.id), username: r.username, nickname: Some(r.nickname), password_hash: r.password_hash,
             is_admin: r.is_admin != 0, email: r.email, avatar_path: r.avatar_path,
             username_locked: r.username_locked != 0, username_changes: r.username_changes,
             username_window_start: r.username_window_start.map(tz),
@@ -128,9 +128,9 @@ struct ClientRow { id: String, owner_user_id: String, name: String, redirect_uri
 impl From<ClientRow> for OAuthClient {
     fn from(r: ClientRow) -> Self {
         OAuthClient {
-            id: r.id, owner_user_id: r.owner_user_id, name: r.name,
+            id: r.id, owner_user_id: Some(r.owner_user_id), name: r.name,
             redirect_uris: serde_json::from_str(&r.redirect_uris).unwrap_or_default(),
-            client_secret: r.client_secret,
+            client_secret: Some(r.client_secret),
             created_at: chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(r.created_at, chrono::Utc),
         }
     }

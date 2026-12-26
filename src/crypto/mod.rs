@@ -2,11 +2,14 @@
 
 use argon2::{Argon2, PasswordVerifier, password_hash::{SaltString, PasswordHasher, PasswordHash}};
 use rand::RngCore;
-use rand::distributions::Alphanumeric;
+use rand::distributions::{Alphanumeric, Distribution};
 
 pub fn hash_password(pw: &str) -> anyhow::Result<String> {
     let salt = SaltString::generate(&mut rand::thread_rng());
-    Ok(Argon2::default().hash_password(pw.as_bytes(), &salt)?.to_string())
+    // argon2::password_hash::Error 未实现 std::error::Error，不能直接 `?` 进 anyhow
+    Argon2::default().hash_password(pw.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| anyhow::anyhow!("argon2 hash failed: {e}"))
 }
 pub fn verify_password(pw: &str, hash: &str) -> bool {
     PasswordHash::new(hash).and_then(|p| Argon2::default().verify_password(pw.as_bytes(), &p).map(|_| ())).is_ok()

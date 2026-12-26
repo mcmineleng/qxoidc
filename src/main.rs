@@ -28,7 +28,7 @@ const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 const PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Parser)]
-#[command(name = "qxoidc", version = short_version(), about = "Self-hosted OIDC provider + CTL")]
+#[command(name = "qxoidc", version = PKG_VERSION, about = "Self-hosted OIDC provider + CTL")]
 struct Cli {
     /// 启动服务端（与子命令互斥）
     #[arg(long = "server")]

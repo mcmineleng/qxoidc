@@ -97,7 +97,7 @@ export default function AdminPanel() {
       </Card>
 
       <Card title="策略（运行时真源在 DB）">
-        <Show when={pol()} keyed fallback={<p class="text-sm text-slate-500">加载中…</p>}>
+        <Show when={pol()} fallback={<p class="text-sm text-slate-500">加载中…</p>}>
           {() => {
             const p = pol()!.policy;
             return (

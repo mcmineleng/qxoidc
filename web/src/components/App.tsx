@@ -49,7 +49,7 @@ export default function App() {
           </>}>
             {(u) => <>
               <A href="/me" class="text-slate-600">我的</A>
-              <Show when={u().is_admin} fallback={null}>
+              <Show when={u.is_admin} fallback={null}>
                 <A href="/admin" class="text-slate-600">管理面板</A>
               </Show>
               <button class="ml-auto text-slate-500" onClick={() => void logout()}>注销</button>
@@ -57,7 +57,7 @@ export default function App() {
           </Show>
         </div>
       </nav>
-      <Routes>
+      <Router>
         <Route path="/" component={() => <div class="p-8 text-center text-sm text-slate-500">qxoidc 身份服务</div>} />
         <Route path="/login" component={Login} />
         <Route path="/register" component={Register} />
@@ -65,7 +65,7 @@ export default function App() {
         <Route path="/me" component={SelfProfile} />
         <Route path="/admin" component={AdminPanel} />
         <Route path="/init" component={InitPage} />
-      </Routes>
+      </Router>
     </div>
   );
 }

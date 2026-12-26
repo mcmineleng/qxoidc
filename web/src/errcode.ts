@@ -1,0 +1,27 @@
+// 错误 code -> 文案。后端不给 msg，全部在这里映射（可本地化）。
+const MAP: Record<string, string> = {
+  'auth.session.invalid_credentials': '用户名或密码错误',
+  'auth.token.expired': '登录已过期，请重新登录',
+  'auth.token.malformed': '登录凭证无效',
+  'auth.unauthenticated': '请先登录',
+  'auth.forbidden': '没有权限执行此操作',
+  'user.username.taken': '用户名已被占用',
+  'user.username.change_rate_limited': '本月改名次数已用完',
+  'user.username.locked': '用户名不可修改',
+  'user.nickname.too_long': '昵称过长',
+  'user.password.weak': '密码太弱（至少 8 位）',
+  'user.id.taken': '该 ID 已存在',
+  'user.not_found': '用户不存在',
+  'client.not_found': '应用不存在',
+  'client.not_owner': '你不是该应用的拥有者',
+  'client.redirect_uri.invalid': '回调地址不合法',
+  'policy.apply.failed': '策略应用失败',
+  'avatar.invalid_format': '头像格式不支持',
+  'avatar.too_large': '头像文件过大',
+  'init.already_initialized': '已完成初始化',
+  'init.token_invalid': 'inittoken 无效',
+  'init.not_initialized': '尚未初始化',
+  'internal.db_error': '数据库错误',
+  'internal.error': '内部错误',
+};
+export function msg(code: string): string { return MAP[code] ?? code; }

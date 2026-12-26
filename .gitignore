@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+web/node_modules
+web/dist
+webui.zip
+webui.tar.gz
+*.db
+*.db-journal
+config.toml
+policy.toml
+build-config.local.toml
+.DS_Store
+Thumbs.db

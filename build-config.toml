@@ -1,0 +1,17 @@
+# build.rs 读取。web 与 zip 正交：动静都跑前端构建命令。
+[static]
+# true  = 构建后把 dist 内嵌进二进制（运行时自带前端）
+# false = 不内嵌，运行时从磁盘 dist 读
+web = false
+# 是否把 dist 额外打成 webui.zip（动静都可开，与内嵌互不冲突）
+zip = false
+zip_name = "webui.zip"
+build_cmd = "npm run build"
+build_dir = "web"
+dist_dir = "dist"
+
+[default]
+# 编译期注入的默认值（运行期可被 config.toml / 环境变量覆盖）
+storage_dir = "data/storage"
+# CTL 与 server 共用的配置目录硬编码默认值（QXOIDC_CONFIG_DIR 可覆盖）
+config_dir = "/etc/qxoidc"

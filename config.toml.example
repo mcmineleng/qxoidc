@@ -1,0 +1,18 @@
+# 仅运行机制，不含策略（策略在 policy.toml）
+listen.address = "127.0.0.1:8080"
+# [listen.tls]
+# cert = "cert.pem"; key = "key.pem"
+[storage]
+backend = "sqlite"      # sqlite | mysql（postgres 占位未实现）
+database = "data/qxoidc.db"
+storage_dir = "data/storage"
+avatar_dir = "data/avatar"
+# MySQL: host/port/database/username/password；库必须预先存在
+[hooks]
+dir = "hooks"
+[avatar]
+max_bytes = 2097152
+allow_formats = ["jpg","jpeg","png","webp"]
+[static]
+embedded = false        # false=运行时读磁盘 dist；true=用内嵌
+dist_dir = "web/dist"

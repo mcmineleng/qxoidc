@@ -1,0 +1,11 @@
+[user_id]
+mode = "autoincrement"   # autoincrement | random_num | random_alnum
+random_len = 12
+[username]
+changeable = true
+max_changes = 5          # 自然月重置（每月 1 号归零）
+window_secs = 2592000
+[nickname]
+changeable = true
+max_changes = 0          # 0 = 无限制
+window_secs = 0

@@ -15,15 +15,20 @@ readme = "README.md"
 # 注意：布尔总开关与同名表在 TOML 中互斥，二者只能存一。
 # ---------------------------------------------------------------------------
 [package.metadata]
+# 总开关：false = 二进制完全不含构建信息，--build-info / --built-info 返回 disabled
+# true（默认）= 输出构建信息
 build-info = true
 
-[package.metadata.build-info]
-rustc_version    = true
-rustc_commit     = true
-rustc_built_time = true
-target           = true
-built_time       = true
-commit           = true
+# 字段级开关：需要逐字段裁剪时，把总开关改为表形式即可（布尔与表互斥，只能存一）。
+# 用法：删掉上面的 build-info = true，改为下面这张表；未列出的字段默认 true，
+#       构建模式 build_mode 恒显、不可关闭。
+# [package.metadata.build-info]
+# rustc_version    = true
+# rustc_commit     = true
+# rustc_built_time = true
+# target           = true
+# built_time       = true
+# commit           = true
 
 [[bin]]
 name = "qxoidc"

@@ -30,6 +30,18 @@ build-info = true
 # built_time       = true
 # commit           = true
 
+# ---------------------------------------------------------------------------
+# 前端工具链（build.rs 读取，全部可省略 = 全默认）
+#   node          = "node"   Node 可执行文件，默认 node
+#   npm           = "npm"   包管理器，默认 npm；可填 pnpm / yarn
+#                            build-cmd 里以 `npm` 开头的会被替换成这里的值
+#   auto_instdeps = true     默认 true：node_modules 不存在时自动跑 `<npm> install`
+# ---------------------------------------------------------------------------
+[package.metadata.node]
+node = "node"
+npm = "npm"
+auto_instdeps = true
+
 [[bin]]
 name = "qxoidc"
 path = "src/main.rs"

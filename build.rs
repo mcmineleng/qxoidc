@@ -34,19 +34,46 @@ struct DefaultCfg {
     config_dir: Option<String>,
 }
 
-fn run_cmd(cmd: &str, cwd: &std::path::Path) -> Result<(), String> {
+/// [package.metadata.node] 配置（全都不写 = 全默认）
+#[derive(serde::Deserialize, Default)]
+struct NodeMeta {
+    node: Option<String>,
+    npm: Option<String>,
+    auto_instdeps: Option<bool>,
+}
+
+/// 把 `npm run build` 里的 npm 换成配置的包管理器（pnpm/yarn/...）
+fn resolve_cmd(cmd: &str, npm: &str) -> String {
     let mut parts = cmd.split_whitespace();
-    let prog = parts.next().ok_or_else(|| "empty build_cmd".to_string())?;
-    let args: Vec<&str> = parts.collect();
+    match parts.next() {
+        Some("npm") => std::iter::once(npm)
+            .chain(parts)
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => cmd.to_string(),
+    }
+}
+
+/// 检查某个可执行文件能否在 PATH 上找到（Unix: which；Windows: where + PATHEXT）
+fn which_ok(prog: &str) -> bool {
+    Command::new(prog)
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn run_cmd(prog: &str, args: &[&str], cwd: &std::path::Path) -> Result<(), String> {
     let out = Command::new(prog)
-        .args(&args)
+        .args(args)
         .current_dir(cwd)
         .output()
-        .map_err(|e| format!("failed to spawn `{}`: {}", cmd, e))?;
+        .map_err(|e| format!("failed to spawn `{}`: {}", prog, e))?;
     if !out.status.success() {
         return Err(format!(
-            "front-end build failed (`{}`): {}",
-            cmd,
+            "`{} {}` failed: {}",
+            prog,
+            args.join(" "),
             String::from_utf8_lossy(&out.stderr)
         ));
     }
@@ -212,17 +239,61 @@ fn handle_frontend(base: &std::path::Path) {
     let web_dir = base.join(&build_dir);
     let dist = web_dir.join(&dist_dir);
 
+    // [package.metadata.node]：node / npm / auto_instdeps，全不写 = 全默认
+    let manifest: toml::Value = std::fs::read_to_string(base.join("Cargo.toml"))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(toml::Value::Table(Default::default()));
+    let nm: NodeMeta = manifest
+        .get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("node"))
+        .and_then(|v| v.clone().try_into().ok())
+        .unwrap_or_default();
+    let node = nm.node.clone().unwrap_or_else(|| "node".into());
+    let npm = nm.npm.clone().unwrap_or_else(|| "npm".into());
+    let auto_inst = nm.auto_instdeps.unwrap_or(true);
+    let build_cmd = resolve_cmd(&cmd, &npm);
+
     // 只在前端工程存在时才构建（便于纯服务端 CI 场景）
     if web_dir.join("package.json").exists() {
         println!("cargo:rerun-if-changed={}/src", build_dir);
         println!("cargo:rerun-if-changed={}/package.json", build_dir);
         println!("cargo:rerun-if-changed={}/vite.config.ts", build_dir);
-        match run_cmd(&cmd, &web_dir) {
-            Ok(()) => {}
-            Err(e) => {
-                // 静态模式硬失败；动态模式构建失败也报错（两种都要构建）
-                panic!("{}", e);
+
+        // 工具链自检：缺 node 或包管理器直接报错，提示怎么配
+        if !which_ok(&node) {
+            panic!(
+                "node executable `{}` not found in PATH; install Node.js or set [package.metadata.node] node",
+                node
+            );
+        }
+        if !which_ok(&npm) {
+            panic!(
+                "package manager `{}` not found in PATH; install it or set [package.metadata.node] npm",
+                npm
+            );
+        }
+
+        // 依赖安装：auto_instdeps = true（默认）时，node_modules 不存在就自动装
+        if auto_inst && !web_dir.join("node_modules").exists() {
+            println!(
+                "cargo:warning=web/node_modules not found, running `{} install`",
+                npm
+            );
+            match run_cmd(&npm, &["install"], &web_dir) {
+                Ok(()) => {}
+                Err(e) => panic!("auto_instdeps failed: {}", e),
             }
+        }
+
+        // 构建：build_cmd 已由 resolve_cmd 把前导 npm 换成配置的包管理器
+        let mut parts = build_cmd.split_whitespace();
+        let prog = parts.next().unwrap_or(&npm).to_string();
+        let args: Vec<&str> = parts.collect();
+        match run_cmd(&prog, &args, &web_dir) {
+            Ok(()) => {}
+            Err(e) => panic!("{}", e),
         }
     } else {
         println!("cargo:warning=web/package.json not found, skip front-end build");

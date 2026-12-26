@@ -135,13 +135,52 @@ fn expand_cmd(cmd: &str, node: &str, npm: &str) -> Result<Vec<String>, String> {
     Ok(parts)
 }
 
-/// 检查某个可执行文件能否跑起来（`--version` 探测）
+/// 在 PATH 里查找可执行文件（纯查找，不起进程）
+///
+/// 含路径分隔符的名字（如 `./pnpm`、`C:\\x\\pnpm.cmd`）直接按路径判定，
+/// 不做 PATH 搜索；裸名字逐个 PATH 条目拼路径试 `is_file`。
+/// Windows 上额外按 PATHEXT 补齐后缀。
 fn which_ok(prog: &str) -> bool {
-    Command::new(prog)
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    if prog.contains('/') || prog.contains('\\') {
+        return std::path::Path::new(prog).is_file();
+    }
+    let Ok(path) = std::env::var("PATH") else {
+        return false;
+    };
+    let exts: Vec<String> = if cfg!(windows) {
+        std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        vec![String::new()]
+    };
+    for dir in path.split(if cfg!(windows) { ';' } else { ':' }) {
+        if dir.is_empty() {
+            continue;
+        }
+        let base = std::path::Path::new(dir).join(prog);
+        for e in &exts {
+            if base.with_extension(e.trim_start_matches('.')).is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 找不到工具时把 PATH 原样打出来，方便对照排查
+fn dump_path_why(what: &str, prog: &str) {
+    let raw = std::env::var("PATH").unwrap_or_else(|_| "<PATH 未设置>".into());
+    println!("cargo:warning={} `{}` not found in PATH", what, prog);
+    println!("cargo:warning=PATH={}", raw);
+    if cfg!(windows) {
+        if let Ok(pe) = std::env::var("PATHEXT") {
+            println!("cargo:warning=PATHEXT={}", pe);
+        }
+    }
 }
 
 fn run_cmd(prog: &str, args: &[&str], cwd: &std::path::Path) -> Result<(), String> {
@@ -314,14 +353,18 @@ fn handle_frontend(base: &Path, s: Option<&StaticCfg>, n: Option<&NodeCfg>) {
         println!("cargo:rerun-if-changed={}/vite.config.ts", build_dir);
 
         if !which_ok(&node) {
+            dump_path_why("node executable", &node);
             panic!(
-                "node executable `{}` not found in PATH; install Node.js or set [node] node in {}",
+                "node executable `{}` not found in PATH; install Node.js or set [node] node in {} \
+                 (PATH 已打印到上方 cargo:warning，注意 build script 不继承 alias/函数，只看 PATH)",
                 node, CFG_FILE
             );
         }
         if !which_ok(&npm) {
+            dump_path_why("package manager", &npm);
             panic!(
-                "package manager `{}` not found in PATH; install it or set [node] npm in {}",
+                "package manager `{}` not found in PATH; install it or set [node] npm in {} \
+                 (PATH 已打印到上方 cargo:warning，注意 build script 不继承 alias/函数，只看 PATH)",
                 npm, CFG_FILE
             );
         }

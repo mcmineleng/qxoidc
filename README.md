@@ -10,7 +10,8 @@
 - `qxoidc init` / `qxoidc init-status`
 
 ## 首次启动判定
-配置目录(QXOIDC_CONFIG_DIR > /etc/qxoidc)不存在 -> 报错退出；config.toml 不存在 -> INIT 模式；存在但无管理员 -> 生成 inittoken（stderr 日志，内存态）。
+基准目录 storage_dir（QXOIDC_CONFIG_DIR > 编译期硬编码默认）不存在 -> 报错退出；<storage_dir>/config.toml 不存在 -> INIT 模式；存在但无管理员 -> 生成 inittoken（stderr 日志，内存态）。
+config.toml 文件名硬编码，一切相对路径（SQLite 默认 qxoidc.db、头像 avatar、钩子目录）都以 storage_dir 为唯一基准。
 SQLite 库不存在 -> 建；MySQL 库不存在/连不上 -> 报错退出（不自动建库）。
 
 ## 前端构建

@@ -330,7 +330,9 @@ impl Store for Pool {
 
 pub fn sqlite_url(cfg: &StorageCfg) -> Result<String> {
     if let Some(u) = cfg.url.as_ref() { return Ok(u.clone()); }
-    let f = cfg.database.as_ref().map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("data/qxoidc.db"));
+    let f = crate::config::storage_dir(cfg).join(
+            cfg.database.as_ref().map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("qxoidc.db")),
+        );
     Ok(format!("sqlite://{}?mode=rwc", f.display()))
 }
 

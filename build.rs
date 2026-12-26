@@ -84,16 +84,55 @@ fn load_cfg(base: &Path) -> BuildCfg {
 
 // ---------- 小工具 ----------
 
-/// 把 `npm run build` 里的 npm 换成配置的包管理器（pnpm/yarn/...）
-fn resolve_cmd(cmd: &str, npm: &str) -> String {
-    let mut parts = cmd.split_whitespace();
-    match parts.next() {
-        Some("npm") => std::iter::once(npm)
-            .chain(parts)
-            .collect::<Vec<_>>()
-            .join(" "),
-        _ => cmd.to_string(),
+// ---------- 占位符 / 环境变量展开 ----------
+//   {{NAME}} -> 内置占位符，目前仅 NODE / NPM（取自 [node]）
+//   ${NAME}  -> 环境变量；未设置则原样保留（不报错）
+const PLACEHOLDER_DOC: &str = "placeholders: {{NODE}} {{NPM}}; ${NAME} reads env";
+
+fn expand_str(input: &str, node: &str, npm: &str, bad: &mut Vec<String>) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < input.len() {
+        if i + 1 < input.len() && bytes[i] == b'{' && bytes[i + 1] == b'{' {
+            if let Some(end) = input[i + 2..].find("}}") {
+                let name = input[i + 2..i + 2 + end].trim().to_string();
+                match name.as_str() {
+                    "NODE" => out.push_str(node),
+                    "NPM" => out.push_str(npm),
+                    _ => { bad.push(name); out.push_str(&input[i..i + 2 + end + 2]); }
+                }
+                i += 2 + end + 2;
+                continue;
+            }
+        }
+        if i + 1 < input.len() && bytes[i] == b'$' && bytes[i + 1] == b'{' {
+            if let Some(end) = input[i + 2..].find('}') {
+                let name = input[i + 2..i + 2 + end].to_string();
+                match std::env::var(&name) {
+                    Ok(v) => out.push_str(&v),
+                    Err(_) => out.push_str(&input[i..i + 2 + end + 1]),
+                }
+                i += 2 + end + 1;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
+    out
+}
+
+fn expand_cmd(cmd: &str, node: &str, npm: &str) -> Result<Vec<String>, String> {
+    let mut bad = Vec::new();
+    let expanded = expand_str(cmd, node, npm, &mut bad);
+    if !bad.is_empty() {
+        return Err(format!("unknown placeholder {{{{{}}}}}; {}", bad.join("}}, {{"), PLACEHOLDER_DOC));
+    }
+    let parts: Vec<String> = expanded.split_whitespace().map(|x| x.to_string()).collect();
+    if parts.is_empty() { return Err("build_cmd expanded to empty".into()); }
+    Ok(parts)
 }
 
 /// 检查某个可执行文件能否跑起来（`--version` 探测）
@@ -262,7 +301,11 @@ fn handle_frontend(base: &Path, s: Option<&StaticCfg>, n: Option<&NodeCfg>) {
     let node = n.node.clone().unwrap_or_else(|| "node".into());
     let npm = n.npm.clone().unwrap_or_else(|| "npm".into());
     let auto_inst = n.auto_instdeps.unwrap_or(true);
-    let build_cmd = resolve_cmd(&cmd, &npm);
+    let cmd_parts = match expand_cmd(&cmd, &node, &npm) {
+        Ok(p) => p,
+        Err(e) => panic!("[static] build_cmd invalid: {} ({})", e, PLACEHOLDER_DOC),
+    };
+    println!("cargo:warning=build_cmd: {}", cmd_parts.join(" "));
 
     // 只在前端工程存在时才构建（便于纯服务端 CI 场景）
     if web_dir.join("package.json").exists() {
@@ -290,9 +333,8 @@ fn handle_frontend(base: &Path, s: Option<&StaticCfg>, n: Option<&NodeCfg>) {
             }
         }
 
-        let mut parts = build_cmd.split_whitespace();
-        let prog = parts.next().unwrap_or(&npm).to_string();
-        let args: Vec<&str> = parts.collect();
+        let prog = cmd_parts[0].clone();
+        let args: Vec<&str> = cmd_parts[1..].iter().map(|x| x.as_str()).collect();
         if let Err(e) = run_cmd(&prog, &args, &web_dir) {
             panic!("{}", e);
         }

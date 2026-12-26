@@ -1,16 +1,31 @@
 //! build.rs 四职责：
 //!   1. --version 取 Cargo 宏（运行期），这里不注入
-//!   2. build-info：按 [package.metadata] build-info 开关生成 build_info.rs
+//!   2. build-info：按 [build-info] 开关生成 build_info.rs
 //!   3. 前端：动静都跑构建命令；[static].web 控内嵌、[static].zip 控打包（正交）
 //!   4. 注入编译期常量（默认 storage_dir / config 路径等）
+//!
+//! 配置来源：仅 build-cfg.toml（仓库根，建议 gitignore）。
+//!   **不再解析 Cargo.toml / package.metadata**。文件缺失 = 全默认。
 //!
 //! 约束：
 //!   - 不读 SOURCE_DATE_EPOCH
 //!   - 所有日志走 stderr（cargo:warning 天然到 stderr）
 //!   - git 不可用/失败 -> commit=unknown，不中断构建
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const CFG_FILE: &str = "build-cfg.toml";
+
+// ---------- 配置结构（与 build-cfg.toml 一一对应） ----------
+
+#[derive(serde::Deserialize, Default)]
+struct BuildCfg {
+    r#static: Option<StaticCfg>,
+    node: Option<NodeCfg>,
+    build_info: Option<BuildInfoCfg>,
+    default: Option<DefaultCfg>,
+}
 
 #[derive(serde::Deserialize, Default)]
 struct StaticCfg {
@@ -22,10 +37,24 @@ struct StaticCfg {
     dist_dir: Option<String>,
 }
 
+/// [node]：node / npm / auto_instdeps，全不写 = 全默认
 #[derive(serde::Deserialize, Default)]
-struct BuildConfigFile {
-    r#static: Option<StaticCfg>,
-    default: Option<DefaultCfg>,
+struct NodeCfg {
+    node: Option<String>,
+    npm: Option<String>,
+    auto_instdeps: Option<bool>,
+}
+
+/// [build-info]：build-info = false 可整体关掉；否则逐字段开关
+#[derive(serde::Deserialize, Default)]
+struct BuildInfoCfg {
+    build_info: Option<bool>,
+    rustc_version: Option<bool>,
+    rustc_commit: Option<bool>,
+    rustc_built_time: Option<bool>,
+    target: Option<bool>,
+    built_time: Option<bool>,
+    commit: Option<bool>,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -34,13 +63,26 @@ struct DefaultCfg {
     config_dir: Option<String>,
 }
 
-/// [package.metadata.node] 配置（全都不写 = 全默认）
-#[derive(serde::Deserialize, Default)]
-struct NodeMeta {
-    node: Option<String>,
-    npm: Option<String>,
-    auto_instdeps: Option<bool>,
+/// 读 build-cfg.toml；缺失或解析失败 -> 全默认（解析失败给 warning）
+fn load_cfg(base: &Path) -> BuildCfg {
+    let p = base.join(CFG_FILE);
+    let s = match std::fs::read_to_string(&p) {
+        Ok(s) => s,
+        Err(_) => return BuildCfg::default(),
+    };
+    match toml::from_str::<BuildCfg>(&s) {
+        Ok(c) => c,
+        Err(e) => {
+            println!(
+                "cargo:warning={} parse failed ({}), using defaults",
+                CFG_FILE, e
+            );
+            BuildCfg::default()
+        }
+    }
 }
+
+// ---------- 小工具 ----------
 
 /// 把 `npm run build` 里的 npm 换成配置的包管理器（pnpm/yarn/...）
 fn resolve_cmd(cmd: &str, npm: &str) -> String {
@@ -54,7 +96,7 @@ fn resolve_cmd(cmd: &str, npm: &str) -> String {
     }
 }
 
-/// 检查某个可执行文件能否在 PATH 上找到（Unix: which；Windows: where + PATHEXT）
+/// 检查某个可执行文件能否跑起来（`--version` 探测）
 fn which_ok(prog: &str) -> bool {
     Command::new(prog)
         .arg("--version")
@@ -95,22 +137,21 @@ fn is_repo() -> bool {
         .unwrap_or(false)
 }
 
-/// 生成 build_info.rs。base_dir = CARGO_MANIFEST_DIR
-fn emit_build_info(base: &std::path::Path) {
-    let manifest: toml::Value = std::fs::read_to_string(base.join("Cargo.toml"))
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(toml::Value::Table(Default::default()));
+// ---------- build-info ----------
 
-    // 总开关：package.metadata.build-info = false -> 整个关掉
-    let pkg_meta = manifest.get("package").and_then(|p| p.get("metadata"));
-    let master_off = pkg_meta
-        .and_then(|m| m.get("build-info"))
-        .and_then(|v| v.as_bool())
-        .map(|b| !b)
-        .unwrap_or(false); // 不写 = 默认开
+/// 生成 build_info.rs。配置来自 build-cfg.toml 的 [build-info]
+fn emit_build_info(cfg: Option<&BuildInfoCfg>) {
+    let c = match cfg {
+        Some(c) => c,
+        None => {
+            // 整段不写 = 全开
+            emit_build_info_full(&BuildInfoCfg::default());
+            return;
+        }
+    };
 
-    if master_off {
+    // 总开关：build-info = false -> 整个关掉
+    if c.build_info == Some(false) {
         println!("cargo:rustc-cfg=BUILD_INFO_DISABLED");
         std::fs::write(
             PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("build_info.rs"),
@@ -122,30 +163,14 @@ pub fn build_info_line() -> Option<&'static str> { None }
         return;
     }
 
-    // 字段级开关：不写表 = 全 true
-    let tbl = pkg_meta.and_then(|m| m.get("build-info")).and_then(|v| v.as_table());
-    let flag = |k: &str| -> bool {
-        tbl.and_then(|t| t.get(k)).and_then(|v| v.as_bool()).unwrap_or(true)
-    };
-    // 未知 key 警告但不中断
-    if let Some(t) = tbl {
-        const KNOWN: &[&str] = &[
-            "rustc_version",
-            "rustc_commit",
-            "rustc_built_time",
-            "target",
-            "built_time",
-            "commit",
-        ];
-        for k in t.keys() {
-            if !KNOWN.contains(&k.as_str()) {
-                println!("cargo:warning=unknown key `{}` under [package.metadata.build-info]", k);
-            }
-        }
-    }
+    emit_build_info_full(c);
+}
+
+fn emit_build_info_full(c: &BuildInfoCfg) {
+    let flag = |v: Option<bool>| v.unwrap_or(true); // 不写 = 开
 
     let build_mode = if cfg!(debug_assertions) { "debug" } else { "release" };
-    let rustc_v = if flag("rustc_version") {
+    let rustc_v = if flag(c.rustc_version) {
         Command::new("rustc").arg("--version").output().ok().and_then(|o| {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
             s.split_whitespace().nth(1).map(|x| x.to_string())
@@ -153,37 +178,37 @@ pub fn build_info_line() -> Option<&'static str> { None }
     } else {
         None
     };
-    let rustc_commit = if flag("rustc_commit") {
-        Command::new("rustc").arg("--version").arg("--verbose").output().ok().and_then(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
+    let verbose = if flag(c.rustc_commit) || flag(c.rustc_built_time) {
+        Command::new("rustc")
+            .arg("--version")
+            .arg("--verbose")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    } else {
+        None
+    };
+    let rustc_commit = flag(c.rustc_commit).then(|| {
+        verbose.as_ref().and_then(|s| {
+            s.lines()
                 .find(|l| l.starts_with("commit-hash:"))
                 .map(|l| l.trim_start_matches("commit-hash:").trim().to_string())
         })
-    } else {
-        None
-    };
-    let rustc_bt = if flag("rustc_built_time") {
-        Command::new("rustc").arg("--version").arg("--verbose").output().ok().and_then(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
+    }).flatten();
+    let rustc_bt = flag(c.rustc_built_time).then(|| {
+        verbose.as_ref().and_then(|s| {
+            s.lines()
                 .find(|l| l.starts_with("build-date:"))
                 .map(|l| l.trim_start_matches("build-date:").trim().to_string())
         })
-    } else {
-        None
-    };
-    let target = if flag("target") {
-        std::env::var("TARGET").ok()
-    } else {
-        None
-    };
-    let built_time = if flag("built_time") {
+    }).flatten();
+    let target = if flag(c.target) { std::env::var("TARGET").ok() } else { None };
+    let built_time = if flag(c.built_time) {
         Some(chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string())
     } else {
         None
     };
-    let commit = if flag("commit") {
+    let commit = if flag(c.commit) {
         if is_repo() {
             let hash = git_out(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".into());
             let dirty = git_out(&["status", "--porcelain"])
@@ -220,39 +245,23 @@ pub fn build_info_line() -> Option<&'static str> {{ Some(BUILD_INFO_LINE) }}
     .unwrap();
 }
 
+// ---------- 前端 ----------
+
 /// 前端：动静都构建。web=内嵌；zip=打包。二者正交。
-fn handle_frontend(base: &std::path::Path) {
-    let cfg_path = base.join("build-config.toml");
-    let cfg: BuildConfigFile = std::fs::read_to_string(&cfg_path)
-        .ok()
-        .and_then(|s| toml::from_str(&s).ok())
-        .unwrap_or_default();
-    let s = cfg.r#static.unwrap_or_default();
+fn handle_frontend(base: &Path, s: Option<&StaticCfg>, n: Option<&NodeCfg>) {
+    let s = s.cloned().unwrap_or_default();
     let web = s.web.unwrap_or(false);
     let do_zip = s.zip.unwrap_or(false);
     let build_dir = s.build_dir.clone().unwrap_or_else(|| "web".into());
     let dist_dir = s.dist_dir.clone().unwrap_or_else(|| "dist".into());
-    let cmd = s
-        .build_cmd
-        .clone()
-        .unwrap_or_else(|| "npm run build".into());
+    let cmd = s.build_cmd.clone().unwrap_or_else(|| "npm run build".into());
     let web_dir = base.join(&build_dir);
     let dist = web_dir.join(&dist_dir);
 
-    // [package.metadata.node]：node / npm / auto_instdeps，全不写 = 全默认
-    let manifest: toml::Value = std::fs::read_to_string(base.join("Cargo.toml"))
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(toml::Value::Table(Default::default()));
-    let nm: NodeMeta = manifest
-        .get("package")
-        .and_then(|p| p.get("metadata"))
-        .and_then(|m| m.get("node"))
-        .and_then(|v| v.clone().try_into().ok())
-        .unwrap_or_default();
-    let node = nm.node.clone().unwrap_or_else(|| "node".into());
-    let npm = nm.npm.clone().unwrap_or_else(|| "npm".into());
-    let auto_inst = nm.auto_instdeps.unwrap_or(true);
+    let n = n.cloned().unwrap_or_default();
+    let node = n.node.clone().unwrap_or_else(|| "node".into());
+    let npm = n.npm.clone().unwrap_or_else(|| "npm".into());
+    let auto_inst = n.auto_instdeps.unwrap_or(true);
     let build_cmd = resolve_cmd(&cmd, &npm);
 
     // 只在前端工程存在时才构建（便于纯服务端 CI 场景）
@@ -261,48 +270,41 @@ fn handle_frontend(base: &std::path::Path) {
         println!("cargo:rerun-if-changed={}/package.json", build_dir);
         println!("cargo:rerun-if-changed={}/vite.config.ts", build_dir);
 
-        // 工具链自检：缺 node 或包管理器直接报错，提示怎么配
         if !which_ok(&node) {
             panic!(
-                "node executable `{}` not found in PATH; install Node.js or set [package.metadata.node] node",
-                node
+                "node executable `{}` not found in PATH; install Node.js or set [node] node in {}",
+                node, CFG_FILE
             );
         }
         if !which_ok(&npm) {
             panic!(
-                "package manager `{}` not found in PATH; install it or set [package.metadata.node] npm",
-                npm
+                "package manager `{}` not found in PATH; install it or set [node] npm in {}",
+                npm, CFG_FILE
             );
         }
 
-        // 依赖安装：auto_instdeps = true（默认）时，node_modules 不存在就自动装
         if auto_inst && !web_dir.join("node_modules").exists() {
-            println!(
-                "cargo:warning=web/node_modules not found, running `{} install`",
-                npm
-            );
-            match run_cmd(&npm, &["install"], &web_dir) {
-                Ok(()) => {}
-                Err(e) => panic!("auto_instdeps failed: {}", e),
+            println!("cargo:warning=web/node_modules not found, running `{} install`", npm);
+            if let Err(e) = run_cmd(&npm, &["install"], &web_dir) {
+                panic!("auto_instdeps failed: {}", e);
             }
         }
 
-        // 构建：build_cmd 已由 resolve_cmd 把前导 npm 换成配置的包管理器
         let mut parts = build_cmd.split_whitespace();
         let prog = parts.next().unwrap_or(&npm).to_string();
         let args: Vec<&str> = parts.collect();
-        match run_cmd(&prog, &args, &web_dir) {
-            Ok(()) => {}
-            Err(e) => panic!("{}", e),
+        if let Err(e) = run_cmd(&prog, &args, &web_dir) {
+            panic!("{}", e);
         }
     } else {
-        println!("cargo:warning=web/package.json not found, skip front-end build");
+        println!("cargo:warning={}/package.json not found, skip front-end build", build_dir);
     }
 
     if do_zip && dist.exists() {
         let zip_name = s.zip_name.clone().unwrap_or_else(|| "webui.zip".into());
-        let target = PathBuf::from(std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into()))
-            .join(&zip_name);
+        let target =
+            PathBuf::from(std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".into()))
+                .join(&zip_name);
         match zip_dir(&dist, &target) {
             Ok(()) => println!("cargo:warning=packed webui zip: {}", target.display()),
             Err(e) => panic!("zip webui failed: {}", e),
@@ -320,15 +322,14 @@ fn handle_frontend(base: &std::path::Path) {
 
 /// 打包 webui.zip：fork/exec 外部命令，不引入 zip 依赖。跨平台策略：
 ///   1) 优先 `zip -rq`（Unix 常见；Windows 上若装了 zip.exe/WSL 也能用）
-///   2) 回退 `tar -a -c -f <target> .`（Win10+ 自带 bsdtar，支持 -a 按扩展名推断 zip；
-///      Unix 上 GNU tar 无 -a 时会失败，再落到 `tar -czf` 产出 .tar.gz 并改名提示）
-/// 全部失败才构建中断。
-fn zip_dir(src: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+///   2) 回退 `tar -a -c -f <target> .`（Win10+ 自带 bsdtar，支持 -a 按扩展名推断 zip）
+///   3) 最后兜底 `tar -czf` 产出 .tar.gz 并提示格式变了
+/// 全部失败才中断构建。
+fn zip_dir(src: &Path, target: &Path) -> Result<(), String> {
     if target.exists() {
         std::fs::remove_file(target).map_err(|e| format!("remove old zip: {}", e))?;
     }
 
-    // 1) 优先 zip
     if let Ok(status) = Command::new("zip").arg("-rq").arg(target).arg(".").current_dir(src).status() {
         if status.success() {
             return Ok(());
@@ -336,7 +337,6 @@ fn zip_dir(src: &std::path::Path, target: &std::path::Path) -> Result<(), String
         println!("cargo:warning=`zip` exited with {}, trying tar fallback", status);
     }
 
-    // 2) 回退 tar（Win10+ 自带 bsdtar；-a 按 .zip 扩展名自动选 zip 格式）
     if let Ok(status) = Command::new("tar").arg("-a").arg("-c").arg("-f").arg(target).arg(".").current_dir(src).status() {
         if status.success() {
             return Ok(());
@@ -344,14 +344,10 @@ fn zip_dir(src: &std::path::Path, target: &std::path::Path) -> Result<(), String
         println!("cargo:warning=`tar -a` exited with {}, trying gzip tar fallback", status);
     }
 
-    // 3) 最后兜底：产出 .tar.gz（GNU tar）。改个名让用户知道格式变了
     let tgz = target.with_extension("tar.gz");
     if let Ok(status) = Command::new("tar").arg("-czf").arg(&tgz).arg(".").current_dir(src).status() {
         if status.success() {
-            println!(
-                "cargo:warning=packed as {} (zip/tar -a unavailable)",
-                tgz.display()
-            );
+            println!("cargo:warning=packed as {} (zip/tar -a unavailable)", tgz.display());
             return Ok(());
         }
         return Err(format!(
@@ -363,25 +359,28 @@ fn zip_dir(src: &std::path::Path, target: &std::path::Path) -> Result<(), String
     Err("no usable packer: need `zip` or `tar` on PATH（Windows 10+ 自带 tar）".into())
 }
 
+// ---------- 入口 ----------
+
 fn main() {
     let base = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=build-config.toml");
-    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed={}", CFG_FILE);
+    println!("cargo:rerun-if-changed=web/package.json");
+    println!("cargo:rerun-if-changed=web/vite.config.ts");
+    println!("cargo:rerun-if-changed=web/src");
 
-    emit_build_info(&base);
-    handle_frontend(&base);
+    let cfg = load_cfg(&base);
 
-    // 编译期常量：默认路径
-    let cfg = std::fs::read_to_string(base.join("build-config.toml"))
-        .ok()
-        .and_then(|s| toml::from_str::<BuildConfigFile>(s.as_str()).ok())
-        .unwrap_or_default();
+    emit_build_info(cfg.build_info.as_ref());
+    handle_frontend(&base, cfg.r#static.as_ref(), cfg.node.as_ref());
+
     let d = cfg.default.unwrap_or_default();
-    let storage_dir = d.storage_dir.unwrap_or_else(|| "data/storage".into());
-    let config_dir = d
-        .config_dir
-        .unwrap_or_else(|| "/etc/qxoidc".into());
-    println!("cargo:rustc-env=QXOIDC_DEFAULT_STORAGE_DIR={}", storage_dir);
-    println!("cargo:rustc-env=QXOIDC_DEFAULT_CONFIG_DIR={}", config_dir);
+    println!(
+        "cargo:rustc-env=QXOIDC_DEFAULT_STORAGE_DIR={}",
+        d.storage_dir.unwrap_or_else(|| "data/storage".into())
+    );
+    println!(
+        "cargo:rustc-env=QXOIDC_DEFAULT_CONFIG_DIR={}",
+        d.config_dir.unwrap_or_else(|| "/etc/qxoidc".into())
+    );
 }

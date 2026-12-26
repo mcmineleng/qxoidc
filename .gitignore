@@ -8,6 +8,8 @@ webui.tar.gz
 *.db-journal
 config.toml
 policy.toml
+build-config.toml
 build-config.local.toml
+build-cfg.toml
 .DS_Store
 Thumbs.db

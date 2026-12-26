@@ -334,12 +334,21 @@ pub fn sqlite_url(cfg: &StorageCfg) -> Result<String> {
     Ok(format!("sqlite://{}?mode=rwc", f.display()))
 }
 
+/// SQLite 库文件路径：显式 url 优先；否则 database 相对则拼在 storage_dir 下，
+/// 缺省为 <storage_dir>/qxoidc.db。一切相对路径以 storage_dir 为唯一基准。
 pub fn sqlite_path(cfg: &StorageCfg) -> std::path::PathBuf {
     if let Some(u) = cfg.url.as_ref() {
         let s = u.trim_start_matches("sqlite://");
         return std::path::PathBuf::from(s.split('?').next().unwrap_or(s));
     }
-    std::path::PathBuf::from(cfg.database.as_deref().unwrap_or("data/qxoidc.db"))
+    let base = crate::config::storage_dir(cfg);
+    match cfg.database.as_deref() {
+        Some(p) => {
+            let pb = std::path::PathBuf::from(p);
+            if pb.is_absolute() { pb } else { base.join(pb) }
+        }
+        None => base.join("qxoidc.db"),
+    }
 }
 
 pub fn mysql_url(cfg: &StorageCfg) -> String {

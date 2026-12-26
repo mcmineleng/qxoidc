@@ -1,8 +1,8 @@
 //! 启动引导：配置/数据库存在性判定链决定 正常启动 or INIT。
 //! 只有“真的不存在”才进 INIT；存在但访问不了（权限/网络/认证/语法错）-> 报错退出。
 //!
-//!   配置目录不存在                          -> 报错退出
-//!   目录在, config.toml 不存在              -> INIT（完成：写 config.toml + 建表 + 建管理员）
+//!   storage_dir(基准目录)不存在             -> 报错退出
+//!   目录在, config.toml 不存在              -> INIT（config.toml 文件名硬编码）（完成：写 config.toml + 建表 + 建管理员）
 //!   config.toml 语法错                      -> 报错退出
 //!   SQLite: 上级目录不存在 -> 报错退出；文件不存在 -> INIT；打不开(权限) -> 报错退出
 //!   MySQL:  服务连不上 -> 重试 3 次后报错退出；服务通但库不存在(1049) -> 报错退出；库在 -> 查管理员
@@ -19,9 +19,9 @@ use crate::storage::{Backend, Pool, Store};
 const MYSQL_RETRY: usize = 3;
 
 pub async fn run_server() -> anyhow::Result<()> {
-    let dir = config::default_config_dir();
+    let dir = config::default_storage_dir();
     if !dir.exists() {
-        anyhow::bail!("config dir not found: {} (create it or set QXOIDC_CONFIG_DIR)", dir.display());
+        anyhow::bail!("storage dir not found: {} (create it or set QXOIDC_CONFIG_DIR)", dir.display());
     }
     match config::probe(&dir)? {
         config::ConfigProbe::Present(cfg) => {
@@ -97,12 +97,9 @@ async fn open_checked(cfg: &Config, b: Backend) -> anyhow::Result<Pool> {
     }
 }
 
+/// 与 storage::sqlite_path 同义：相对路径一律基于 storage_dir
 fn sqlite_path(cfg: &StorageCfg) -> PathBuf {
-    if let Some(u) = cfg.url.as_ref() {
-        let s = u.trim_start_matches("sqlite://");
-        return PathBuf::from(s.split('?').next().unwrap_or(s));
-    }
-    PathBuf::from(cfg.database.as_deref().unwrap_or("data/qxoidc.db"))
+    crate::storage::sqlite_path(cfg)
 }
 
 /// INIT 模式：仅监听 127.0.0.1:0，只开 /api/init*；端口写 <configdir>/init.port 供本机 CTL 发现

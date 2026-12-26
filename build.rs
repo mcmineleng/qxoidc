@@ -59,8 +59,8 @@ struct BuildInfoCfg {
 
 #[derive(serde::Deserialize, Default)]
 struct DefaultCfg {
+    /// 唯一硬编码基准目录；config.toml 文件名固定，落在该目录下
     storage_dir: Option<String>,
-    config_dir: Option<String>,
 }
 
 /// 读 build-cfg.toml；缺失或解析失败 -> 全默认（解析失败给 warning）
@@ -380,7 +380,7 @@ fn main() {
         d.storage_dir.unwrap_or_else(|| "data/storage".into())
     );
     println!(
-        "cargo:rustc-env=QXOIDC_DEFAULT_CONFIG_DIR={}",
-        d.config_dir.unwrap_or_else(|| "/etc/qxoidc".into())
+        "cargo:rustc-env=QXOIDC_DEFAULT_STORAGE_DIR={}",
+        // 不再有 config_dir：config.toml 固定位于 storage_dir/config.toml
     );
 }

@@ -192,17 +192,56 @@ fn dump_path_why(what: &str, prog: &str) {
 }
 
 fn run_cmd(prog: &str, args: &[&str], cwd: &std::path::Path) -> Result<(), String> {
-    let out = Command::new(prog)
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::Stdio;
+    use std::thread;
+
+    let mut child = Command::new(prog)
         .args(args)
         .current_dir(cwd)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("failed to spawn `{}`: {}", prog, e))?;
-    if !out.status.success() {
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    // 逐行转发，每行加 cargo:warning= 前缀。
+    // 用独立线程读管道，避免子进程写满管道缓冲区后死锁。
+    let prefix_out = format!("{} {}", prog, args.join(" "));
+    let t_out = thread::spawn(move || {
+        let Some(s) = stdout else { return; };
+        let mut empty = true;
+        for line in BufReader::new(s).lines().map_while(Result::ok) {
+            empty = false;
+            println!("cargo:warning={}", line);
+        }
+        if empty { /* 无输出，静默 */ }
+    });
+    let mut err_buf = String::new();
+    let t_err = thread::spawn(move || {
+        let Some(mut s) = stderr else { return; };
+        let mut buf = String::new();
+        let _ = s.read_to_string(&mut buf);
+        buf
+    });
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("failed to wait on `{}`: {}", prog, e))?;
+    let _ = t_out.join();
+    err_buf = t_err.join().unwrap_or_default();
+
+    if !status.success() {
+        // stderr 也逐行加前缀打一遍，保证失败现场完整可见
+        for line in err_buf.lines().filter(|l| !l.is_empty()) {
+            println!("cargo:warning=[stderr] {}", line);
+        }
         return Err(format!(
-            "`{} {}` failed: {}",
-            prog,
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
+            "`{}` failed: exit {}",
+            prefix_out,
+            status
         ));
     }
     Ok(())

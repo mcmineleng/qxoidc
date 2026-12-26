@@ -210,18 +210,17 @@ fn run_cmd(prog: &str, args: &[&str], cwd: &std::path::Path) -> Result<(), Strin
     // 逐行转发，每行加 cargo:warning= 前缀。
     // 用独立线程读管道，避免子进程写满管道缓冲区后死锁。
     let prefix_out = format!("{} {}", prog, args.join(" "));
-    let t_out = thread::spawn(move || {
-        let Some(s) = stdout else { return; };
-        let mut empty = true;
+    let t_out = thread::spawn(move || -> String {
+        let Some(s) = stdout else { return String::new(); };
+        let mut n = 0usize;
         for line in BufReader::new(s).lines().map_while(Result::ok) {
-            empty = false;
+            n += 1;
             println!("cargo:warning={}", line);
         }
-        if empty { /* 无输出，静默 */ }
+        format!("{}", n)
     });
-    let mut err_buf = String::new();
-    let t_err = thread::spawn(move || {
-        let Some(mut s) = stderr else { return; };
+    let t_err = thread::spawn(move || -> String {
+        let Some(mut s) = stderr else { return String::new(); };
         let mut buf = String::new();
         let _ = s.read_to_string(&mut buf);
         buf
@@ -230,8 +229,11 @@ fn run_cmd(prog: &str, args: &[&str], cwd: &std::path::Path) -> Result<(), Strin
     let status = child
         .wait()
         .map_err(|e| format!("failed to wait on `{}`: {}", prog, e))?;
-    let _ = t_out.join();
-    err_buf = t_err.join().unwrap_or_default();
+    match t_out.join() {
+        Ok(n) => println!("cargo:warning=[{}] stdout {} 行", prefix_out, n),
+        Err(_) => println!("cargo:warning=[{}] stdout 读取线程异常", prefix_out),
+    }
+    let err_buf = t_err.join().unwrap_or_default();
 
     if !status.success() {
         // stderr 也逐行加前缀打一遍，保证失败现场完整可见

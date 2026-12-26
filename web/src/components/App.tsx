@@ -1,5 +1,5 @@
-import { createSignal, createResource, Show, For } from 'solid-js';
-import { A, Route, Routes, useNavigate } from '@solidjs/router';
+import { createSignal, createResource, Show } from 'solid-js';
+import { A, Route, Router, useNavigate } from '@solidjs/router';
 import { api, clearToken, getToken, Me } from '../api';
 import Login from '../pages/Login';
 import Register from '../pages/Register';
@@ -32,18 +32,18 @@ function InitPage() {
 }
 
 export default function App() {
-  const [me] = createResource<Me | null>(async () => {
+  const [me, { refetch }] = createResource<Me | null>(async () => {
     if (!getToken()) return null;
     try { return await api.get<Me>('/api/users/me'); } catch { clearToken(); return null; }
   });
-  const logout = async () => { try { await api.del('/api/sessions'); } catch { /* ignore */ } clearToken(); me.refetch(); };
+  const logout = async () => { try { await api.del('/api/sessions'); } catch { /* ignore */ } clearToken(); refetch(); };
 
   return (
     <div class="min-h-screen bg-slate-50 text-slate-900">
       <nav class="border-b border-slate-200 bg-white">
         <div class="mx-auto flex max-w-4xl items-center gap-4 px-4 py-3 text-sm">
           <A href="/" class="font-semibold">qxoidc</A>
-          <Show when={me()} fallback={() => <>
+          <Show when={me()} keyed fallback={() => <>
             <A href="/login" class="text-slate-600">登录</A>
             <A href="/register" class="text-slate-600">注册</A>
           </>}>

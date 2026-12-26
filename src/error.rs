@@ -12,6 +12,9 @@ pub struct Code(pub &'static str);
 
 // ---- 错误码定义（域.子域...具体）----
 pub mod codes {
+    pub const AUTH_SESSION_INVALID: &str = "auth.session.invalid";
+    pub const INIT_STORAGE_UNREACHABLE: &str = "init.storage.unreachable";
+    pub const INIT_INVALID_CONFIG: &str = "init.invalid.config";
     pub const AUTH_SESSION_INVALID_CREDENTIALS: &str = "auth.session.invalid_credentials";
     pub const AUTH_TOKEN_EXPIRED: &str = "auth.token.expired";
     pub const AUTH_TOKEN_MALFORMED: &str = "auth.token.malformed";

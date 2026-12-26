@@ -150,19 +150,6 @@ impl Pool {
     }
 
     pub fn backend(&self) -> Backend { match self { Pool::Sqlite(_) => Backend::Sqlite, Pool::MySql(_) => Backend::MySql } }
-    pub async fn update_client(&self, id: &str, name: Option<&str>, ru: Option<&[String]>) -> anyhow::Result<()> {
-        match self {
-            Pool::Sqlite(p) => {
-                if let Some(n) = name { sqlx::query("UPDATE oauth_clients SET name=? WHERE id=?").bind(n).bind(id).execute(p).await?; }
-                if let Some(r) = ru { sqlx::query("UPDATE oauth_clients SET redirect_uris=? WHERE id=?").bind(serde_json::to_string(r)?).bind(id).execute(p).await?; }
-            }
-            Pool::MySql(p) => {
-                if let Some(n) = name { sqlx::query("UPDATE oauth_clients SET name=? WHERE id=?").bind(n).bind(id).execute(p).await?; }
-                if let Some(r) = ru { sqlx::query("UPDATE oauth_clients SET redirect_uris=? WHERE id=?").bind(serde_json::to_string(r)?).bind(id).execute(p).await?; }
-            }
-        }
-        Ok(())
-    }
     pub async fn count_users(&self) -> Result<i64> {
         Ok(match self {
             Pool::Sqlite(p) => sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM users").fetch_one(p).await?,
@@ -345,6 +332,14 @@ pub fn sqlite_url(cfg: &StorageCfg) -> Result<String> {
     if let Some(u) = cfg.url.as_ref() { return Ok(u.clone()); }
     let f = cfg.database.as_ref().map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("data/qxoidc.db"));
     Ok(format!("sqlite://{}?mode=rwc", f.display()))
+}
+
+pub fn sqlite_path(cfg: &StorageCfg) -> std::path::PathBuf {
+    if let Some(u) = cfg.url.as_ref() {
+        let s = u.trim_start_matches("sqlite://");
+        return std::path::PathBuf::from(s.split('?').next().unwrap_or(s));
+    }
+    std::path::PathBuf::from(cfg.database.as_deref().unwrap_or("data/qxoidc.db"))
 }
 
 pub fn mysql_url(cfg: &StorageCfg) -> String {

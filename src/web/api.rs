@@ -26,11 +26,15 @@ pub fn router(st: AppState) -> Router {
         .route("/clients/{id}", get(get_client).patch(patch_client).delete(delete_client))
         .route("/policy", get(get_policy).patch(patch_policy))
         .route("/policy/sql", get(get_policy_sql))
+        .merge(crate::admin::router())
+        .route("/authorize/confirm", post(authorize_confirm))
         .with_state(st)
 }
 
 // ---------- init ----------
-#[derive(Deserialize)] pub(crate) struct InitBody { token: String, admin: InitAdmin }
+#[derive(Deserialize)] pub(crate) struct InitBody { token: String, admin: InitAdmin, #[serde(default)] storage: InitStorage, #[serde(default)] listen: InitListen }
+#[derive(Deserialize, Default)] pub(crate) struct InitStorage { backend: Option<String>, url: Option<String>, host: Option<String>, port: Option<u16>, database: Option<String>, username: Option<String>, password: Option<String> }
+#[derive(Deserialize, Default)] pub(crate) struct InitListen { address: Option<String> }
 #[derive(Deserialize)] struct InitAdmin { username: String, password: String, email: Option<String> }
 
 async fn init_status(State(st): State<AppState>) -> impl IntoResponse {
@@ -42,13 +46,54 @@ async fn init_status(State(st): State<AppState>) -> impl IntoResponse {
 }
 
 pub(crate) async fn init_post(State(st): State<AppState>, Json(b): Json<InitBody>) -> Result<impl IntoResponse, AppError> {
+    // 正常模式（已有 config+DB，但无管理员）：真正创建管理员
+    if st.store.count_admins().await.unwrap_or(0) == 0 {
+        return init_post_real(&st, b).await;
+    }
     init_post_static(&st.init_token, b).await
 }
-pub(crate) async fn init_post_static(it: &Option<Arc<RwLock<String>>>, b: InitBody) -> Result<impl IntoResponse, AppError> {
-    // INIT 模式：尚无 config/DB 连接池，仅创建管理员需要 DB；此处返回 token 校验结果提示
+pub(crate) async fn init_post_static(
+    it: &Option<Arc<RwLock<String>>>, cfg_path: Option<&std::path::Path>,
+    b: InitBody,
+) -> Result<impl IntoResponse, AppError> {
     let t = match it.as_ref() { Some(x) => x, None => return Err(AppError::code_only(StatusCode::FORBIDDEN, crate::error::codes::INIT_TOKEN_INVALID)) };
     if *t.read().await != b.token { return Err(AppError::code_only(StatusCode::FORBIDDEN, crate::error::codes::INIT_TOKEN_INVALID)); }
-    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({"ok":true,"note":"init mode: start server with config to create admin"}))))
+    let cfg_path = match cfg_path { Some(p) => p.to_path_buf(), None => { return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::INIT_TOKEN_INVALID)); } };
+    if b.admin.username.len() < 3 || b.admin.password.len() < 8 {
+        return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::USER_PASSWORD_WEAK));
+    }
+    let mut cfg = Config::default();
+    cfg.storage.backend = b.storage.backend.clone().unwrap_or_else(|| "sqlite".into());
+    if let Some(u) = &b.storage.url { cfg.storage.url = Some(u.clone()); }
+    if let Some(h) = &b.storage.host { cfg.storage.host = Some(h.clone()); }
+    if let Some(p) = b.storage.port { cfg.storage.port = Some(p); }
+    if let Some(d) = &b.storage.database { cfg.storage.database = Some(d.clone()); }
+    if let Some(u) = &b.storage.username { cfg.storage.username = Some(u.clone()); }
+    if let Some(p) = &b.storage.password { cfg.storage.password = Some(p.clone()); }
+    if let Some(a) = &b.listen.address { cfg.listen.address = a.clone(); }
+    let backend = Backend::parse(&cfg.storage.backend).map_err(|_| AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::INIT_INVALID_CONFIG))?;
+    if backend == Backend::MySql {
+        // 库必须已存在（只查服务通+库在），不自动建上层库
+        let pool = sqlx::MySqlPool::connect(&crate::storage::mysql_url(&cfg)).await
+            .map_err(|_| AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::INIT_STORAGE_UNREACHABLE))?;
+        let db = cfg.storage.database.clone().unwrap_or_else(|| "qxoidc".into());
+        let found: Option<String> = sqlx::query_scalar("SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME=?").bind(&db).fetch_optional(&pool).await.ok().flatten();
+        if found.is_none() { return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::INIT_STORAGE_UNREACHABLE)); }
+    } else {
+        // SQLite：上级目录必须存在
+        let p = crate::storage::sqlite_path(&cfg.storage);
+        let parent = p.parent().filter(|s| !s.as_os_str().is_empty());
+        if let Some(par) = parent { if !par.exists() { return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::INIT_STORAGE_UNREACHABLE)); } }
+    }
+    let (pool, _) = Pool::connect(&cfg.storage, backend.clone()).await
+        .map_err(|_| AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::INIT_STORAGE_UNREACHABLE))?;
+    pool.migrate().await.map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
+    let hash = hash_password(&b.admin.password).map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
+    pool.create_admin(&NewUser{id:None,username:b.admin.username.clone(),nickname:None,password_hash:hash,email:b.admin.email.clone()}).await
+        .map_err(|_| AppError::code_only(StatusCode::CONFLICT, crate::error::codes::USER_USERNAME_TAKEN))?;
+    cfg.write_to(&cfg_path).map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
+    t.write().await.clear();
+    Ok((StatusCode::CREATED, Json(serde_json::json!({"ok":true,"initialized":true}))))
 }
 async fn init_post_real(st: &AppState, b: InitBody) -> Result<impl IntoResponse, AppError> {
     if st.store.count_admins().await.unwrap_or(0) > 0 { return Err(AppError::code_only(StatusCode::CONFLICT, crate::error::codes::INIT_ALREADY_INITIALIZED)); }
@@ -69,6 +114,21 @@ async fn init_post_real(st: &AppState, b: InitBody) -> Result<impl IntoResponse,
         }
         Err(e) => Err(AppError::with_data(StatusCode::CONFLICT, crate::error::codes::USER_USERNAME_TAKEN, serde_json::json!({"detail":e.to_string()}))),
     }
+}
+
+// ---------- 授权同意（前端同意页调用） ----------
+#[derive(Deserialize)] struct AuthorizeConfirmBody { client_id: String, redirect_uri: String, scope: Option<String>, code_challenge: String, code_challenge_method: Option<String> }
+async fn authorize_confirm(Auth(c): Auth, State(st): State<AppState>, Json(b): Json<AuthorizeConfirmBody>) -> Result<impl IntoResponse, AppError> {
+    let client = st.store.get_client(&b.client_id).await.ok().flatten()
+        .ok_or_else(|| AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::CLIENT_NOT_FOUND))?;
+    if !client.redirect_uris.iter().any(|u| u == &b.redirect_uri) {
+        return Err(AppError::code_only(StatusCode::BAD_REQUEST, crate::error::codes::CLIENT_REDIRECT_URI_INVALID));
+    }
+    let u = st.store.get_user(&c.sub).await.ok().flatten().ok_or_else(|| AppError::code_only(StatusCode::UNAUTHORIZED, crate::error::codes::AUTH_SESSION_INVALID))?;
+    let code = crate::oidc::issue_code(&crate::oidc::OidcState{store:st.store.clone(),issuer:crate::oidc::issuer_of(&st.cfg),key_dir:crate::config::storage_dir(&st.cfg.storage).to_string_lossy().into(),hook_dir:st.cfg.hooks.dir.clone()},
+        &b.client_id,&u,&b.redirect_uri,b.scope.as_deref().unwrap_or("openid"),&b.code_challenge,b.code_challenge_method.as_deref().unwrap_or("plain")).await
+        .map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
+    Ok(Json(serde_json::json!({"code":code})))
 }
 
 // ---------- sessions ----------
@@ -179,7 +239,7 @@ async fn patch_user(Admin(_): Admin, State(st): State<AppState>, Path(id): Path<
         st.store.update_user_id(&u.id, new_id).await.map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
     }
     let target = target_id.unwrap_or_else(|| u.id.clone());
-    st.store.update_user_fields(&target, &up)(&id,&up).await.map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
+    st.store.update_user_fields(&target, &up).await.map_err(|_| AppError::code_only(StatusCode::INTERNAL_SERVER_ERROR, crate::error::codes::INTERNAL_ERROR))?;
     Ok(Json(serde_json::json!({"ok":true})))
 }
 

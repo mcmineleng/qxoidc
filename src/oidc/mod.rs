@@ -90,6 +90,12 @@ pub fn cookie_val(h: &HeaderMap, name: &str) -> Option<String> {
         .and_then(|kv| kv.split_once('=').map(|(_, v)| v.to_string()))
 }
 
+pub fn issuer_of(cfg: &crate::config::Config) -> String {
+    let scheme = cfg.listen.tls.as_ref().map(|_| "https").unwrap_or("http");
+    let host = cfg.listen.address.replace("0.0.0.0", "127.0.0.1");
+    format!("{}://{}", scheme, host)
+}
+
 pub async fn issue_code(st: &OidcState, cid: &str, u: &crate::storage::User, ru: &str, scope: &str, cc: &str, m: &str) -> Result<String, OidcErr> {
     let code = crypto::random_token(32);
     st.store.save_auth_code(&AuthCode { code: code.clone(), client_id: cid.into(), user_id: u.id.clone(), redirect_uri: ru.into(),

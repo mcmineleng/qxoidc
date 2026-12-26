@@ -160,7 +160,7 @@ pub fn hooks_dir() -> Option<String> {
 }
 
 impl Config {
-    fn load_ok() -> Option<Config> {
+    pub fn load_ok() -> Option<Config> {
         let dir = config_dir_path();
         match probe(&dir) { Ok(ConfigProbe::Present(c)) => Some(c), _ => None }
     }
@@ -174,4 +174,13 @@ pub fn config_dir_path() -> PathBuf {
 /// storage_dir（配置里的 storage_dir，相对则相对 cwd；默认编译期常量）
 pub fn storage_dir(cfg: &StorageCfg) -> PathBuf {
     cfg.storage_dir.as_ref().map(PathBuf::from).unwrap_or_else(default_storage_dir)
+}
+
+impl Config {
+    /// INIT 流程：把初始配置写成 toml 文件（config.toml 与库一起落地）
+    pub fn write_to(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let body = toml::to_string_pretty(self)?;
+        std::fs::write(path, body)?;
+        Ok(())
+    }
 }

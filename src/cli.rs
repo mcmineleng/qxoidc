@@ -8,7 +8,7 @@ fn base_url() -> String {
         .and_then(|s| toml::from_str::<crate::config::Config>(&s).ok())
         .map(|c| c.listen.address)
         .unwrap_or_else(|| "127.0.0.1:8080".into());
-    let scheme = "http";
+    let scheme = if crate::config::Config::load_ok().map(|c| c.listen.tls.is_some()).unwrap_or(false) { "https" } else { "http" };
     format!("{}://{}", scheme, addr)
 }
 

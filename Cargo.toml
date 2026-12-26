@@ -39,6 +39,7 @@ image = { version = "0.25", default-features = false, features = ["png","jpeg","
 # async runtime
 tokio = { version = "1", features = ["full"] }
 # http server
+axum-server = { version = "0.7", features = ["tls-rustls"] }
 axum = { version = "0.7", features = ["macros"] }
 tower = "0.4"
 headers = "0.4"
